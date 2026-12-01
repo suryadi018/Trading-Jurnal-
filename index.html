@@ -2127,11 +2127,22 @@ function doPost(e) {
         // =========================================================================
         // 6. DATA PERSISTENCE & KPI COMPUTATION
         // =========================================================================
+        function normalizeAiServerUrl(raw) {
+          const trimmed = String(raw || '').trim();
+          if (!trimmed) return '';
+          const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+          try {
+            return new URL(withProto).origin;
+          } catch {
+            return trimmed.replace(/\/+$/, '');
+          }
+        }
+
         function loadInitialState() {
           const storedTrades = safeStorage.get(STORAGE_KEYS.TRADES, []);
           state.trades = Array.isArray(storedTrades) ? storedTrades : [];
           state.sheetsUrl = String(safeStorage.get(STORAGE_KEYS.SHEETS_URL, '') || '');
-          state.aiServerUrl = String(safeStorage.get(STORAGE_KEYS.AI_SERVER_URL, '') || '').replace(/\/+$/, '');
+          state.aiServerUrl = normalizeAiServerUrl(safeStorage.get(STORAGE_KEYS.AI_SERVER_URL, ''));
           const savedView = safeStorage.get(STORAGE_KEYS.ACTIVE_VIEW, 'dashboard');
           if (['dashboard', 'jurnal', 'makro', 'kalender', 'pengaturan'].includes(savedView)) {
             state.activeView = savedView;
@@ -2139,7 +2150,7 @@ function doPost(e) {
         }
 
         function getAiEndpoint(path) {
-          const base = String(state.aiServerUrl || '').trim().replace(/\/+$/, '');
+          const base = normalizeAiServerUrl(state.aiServerUrl);
           return base ? `${base}${path}` : path;
         }
 
@@ -2631,8 +2642,9 @@ function doPost(e) {
 
           const evalAbort = new AbortController();
           const evalTimer = setTimeout(() => evalAbort.abort(), 25000);
+          const evalEndpoint = getAiEndpoint('/api/ai/evaluate');
           try {
-            const res = await fetch(getAiEndpoint('/api/ai/evaluate'), {
+            const res = await fetch(evalEndpoint, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               signal: evalAbort.signal,
@@ -2665,8 +2677,13 @@ function doPost(e) {
 
             const contentType = res.headers.get('content-type') || '';
             if (!contentType.includes('application/json')) {
+              if (!state.aiServerUrl && location.hostname.endsWith('github.io')) {
+                throw new Error(
+                  'Endpoint AI (/api/ai/evaluate) belum terhubung. Karena dibuka dari GitHub Pages, buka tab Pengaturan → URL Server AI lalu isi URL Vercel Anda yang aktif.'
+                );
+              }
               throw new Error(
-                'Endpoint AI (/api/ai/evaluate) belum terhubung. Jika menggunakan GitHub Pages, isi URL Server AI (Vercel) di menu Pengaturan.'
+                `Server AI tidak ditemukan di ${evalEndpoint} (HTTP ${res.status}). Cek URL Vercel aktif di Pengaturan → URL Server AI dan pastikan kode terbaru sudah di-push ke GitHub.`
               );
             }
             const data = await res.json();
@@ -2777,8 +2794,9 @@ function doPost(e) {
 
           const askAbort = new AbortController();
           const askTimer = setTimeout(() => askAbort.abort(), 25000);
+          const askEndpoint = getAiEndpoint('/api/ai/ask');
           try {
-            const res = await fetch(getAiEndpoint('/api/ai/ask'), {
+            const res = await fetch(askEndpoint, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               signal: askAbort.signal,
@@ -2810,8 +2828,13 @@ function doPost(e) {
 
             const contentType = res.headers.get('content-type') || '';
             if (!contentType.includes('application/json')) {
+              if (!state.aiServerUrl && location.hostname.endsWith('github.io')) {
+                throw new Error(
+                  'Layanan Tanya AI belum terhubung. Karena dibuka dari GitHub Pages (hosting statis), buka tab Pengaturan → URL Server AI lalu isi URL Vercel Anda yang aktif.'
+                );
+              }
               throw new Error(
-                'Layanan Tanya AI belum terhubung. Jika dibuka dari GitHub Pages (hosting statis), buka tab Pengaturan → URL Server AI lalu isi URL Vercel Anda.'
+                `Endpoint AI tidak ditemukan di ${askEndpoint} (HTTP ${res.status}). Cek URL Vercel aktif di tab Pengaturan → URL Server AI dan pastikan kode terbaru sudah di-push ke GitHub.`
               );
             }
             const data = await res.json();
@@ -4159,7 +4182,7 @@ function doPost(e) {
 
           // Settings: AI Backend Server URL (for GitHub Pages)
           document.getElementById('save-ai-url-btn').addEventListener('click', () => {
-            const raw = document.getElementById('ai-server-url-input').value.trim().replace(/\/+$/, '');
+            const raw = normalizeAiServerUrl(document.getElementById('ai-server-url-input').value);
             state.aiServerUrl = raw;
             safeStorage.set(STORAGE_KEYS.AI_SERVER_URL, raw);
             state.lastEvalHash = '';
@@ -4168,31 +4191,37 @@ function doPost(e) {
             void fetchLiveMarket();
             void fetchLiveCalendar();
             showToast(
-              raw ? 'URL Server AI disimpan.' : 'URL Server AI dikosongkan (mode bawaan).',
+              raw ? `URL Server AI disimpan (${raw}).` : 'URL Server AI dikosongkan (mode bawaan).',
               'success'
             );
           });
 
           document.getElementById('test-ai-url-btn').addEventListener('click', async () => {
-            const raw = document.getElementById('ai-server-url-input').value.trim().replace(/\/+$/, '');
+            const raw = normalizeAiServerUrl(document.getElementById('ai-server-url-input').value);
             state.aiServerUrl = raw;
             safeStorage.set(STORAGE_KEYS.AI_SERVER_URL, raw);
+            renderSettings();
             const statusEl = document.getElementById('ai-server-status');
             statusEl.textContent = 'Status: Menguji koneksi ke server AI...';
+            const healthUrl = getAiEndpoint('/api/ai/health');
             try {
-              const res = await fetch(getAiEndpoint('/api/ai/health'));
+              const res = await fetch(healthUrl);
+              const ct = res.headers.get('content-type') || '';
+              if (!ct.includes('application/json')) {
+                throw new Error(`Endpoint ${healthUrl} tidak mengembalikan JSON (HTTP ${res.status}). Pastikan URL Vercel aktif.`);
+              }
               const data = await res.json();
               if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
               if (data.ok) {
                 statusEl.textContent = `Status: Koneksi berhasil! Server AI aktif (${data.model}).`;
                 showToast('Server AI terhubung dan siap digunakan.', 'success');
               } else {
-                statusEl.textContent = 'Status: Server merespons, tetapi GEMINI_API_KEY di server belum diisi.';
-                showToast('Server terhubung, tetapi GEMINI_API_KEY di server belum diisi.', 'warn');
+                statusEl.textContent = 'Status: Server merespons, tetapi GEMINI_API_KEY di Environment Variables Vercel belum aktif.';
+                showToast('Server terhubung, tetapi GEMINI_API_KEY belum diisi/di-redeploy.', 'warn');
               }
             } catch (err) {
               statusEl.textContent = `Status: Gagal terhubung ke server AI (${err instanceof Error ? err.message : String(err)}).`;
-              showToast('Gagal terhubung ke Server AI. Periksa URL atau tunggu Render bangun.', 'error');
+              showToast('Gagal terhubung ke Server AI. Periksa URL Vercel yang aktif.', 'error');
             }
           });
 
