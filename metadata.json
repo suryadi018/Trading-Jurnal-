@@ -1,0 +1,6 @@
+{
+  "name": "SuryaBaffet.id | Trading Journal & Macro Command Center",
+  "description": "Jurnal trading, dashboard KPI, radar makro real-time, dan kalender ekonomi WITA dalam satu aplikasi terminal gelap.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
