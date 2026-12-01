@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
-const PRIMARY_MODEL = 'gemini-4-hydrogen';
-const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
+const PRIMARY_MODEL = 'gemini-3.1-flash-lite';
+const FALLBACK_MODEL = 'gemini-4-hydrogen';
 
 type VercelRequest = IncomingMessage & {
   method?: string;
@@ -41,7 +41,8 @@ function isTransientOverload(error: unknown): boolean {
     msg.includes('high demand') ||
     msg.includes('overloaded') ||
     msg.includes('resource_exhausted') ||
-    msg.includes('429')
+    msg.includes('429') ||
+    msg.includes('timeout')
   );
 }
 
@@ -66,7 +67,29 @@ function getErrorStatus(error: unknown): { status: number; message: string } {
       message: 'Kuota permintaan AI sedang penuh (429). Coba beberapa saat lagi.',
     };
   }
+  if (lower.includes('timeout')) {
+    return {
+      status: 504,
+      message: 'Permintaan ke Gemini AI melebihi batas waktu. Silakan coba lagi.',
+    };
+  }
   return { status: 500, message: msg || 'Terjadi kesalahan saat menghubungi layanan Gemini AI.' };
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`AI request timeout (${ms}ms)`)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -149,11 +172,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       },
     };
 
-    const attempts: Array<{ model: string; useLowThinking: boolean; waitMs: number }> = [
-      { model: PRIMARY_MODEL, useLowThinking: true, waitMs: 0 },
-      { model: PRIMARY_MODEL, useLowThinking: true, waitMs: 700 },
-      { model: FALLBACK_MODEL, useLowThinking: false, waitMs: 400 },
-      { model: FALLBACK_MODEL, useLowThinking: false, waitMs: 900 },
+    const attempts: Array<{ model: string; useLowThinking: boolean; waitMs: number; timeoutMs: number }> = [
+      { model: PRIMARY_MODEL, useLowThinking: false, waitMs: 0, timeoutMs: 12000 },
+      { model: PRIMARY_MODEL, useLowThinking: false, waitMs: 350, timeoutMs: 12000 },
+      { model: FALLBACK_MODEL, useLowThinking: true, waitMs: 250, timeoutMs: 20000 },
     ];
 
     let response;
@@ -163,16 +185,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         await new Promise((r) => setTimeout(r, step.waitMs));
       }
       try {
-        response = await ai.models.generateContent({
-          model: step.model,
-          contents,
-          config: {
-            systemInstruction,
-            responseMimeType: 'application/json',
-            responseSchema,
-            ...(step.useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
-          },
-        });
+        response = await withTimeout(
+          ai.models.generateContent({
+            model: step.model,
+            contents,
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+              responseSchema,
+              ...(step.useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+            },
+          }),
+          step.timeoutMs
+        );
         break;
       } catch (err) {
         lastError = err;

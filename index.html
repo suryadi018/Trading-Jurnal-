@@ -2629,10 +2629,13 @@ function doPost(e) {
           state.aiEvalError = '';
           renderAiEvalPanel();
 
+          const evalAbort = new AbortController();
+          const evalTimer = setTimeout(() => evalAbort.abort(), 25000);
           try {
             const res = await fetch(getAiEndpoint('/api/ai/evaluate'), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
+              signal: evalAbort.signal,
               body: JSON.stringify({
                 kpis: {
                   total: kpi.total,
@@ -2663,7 +2666,7 @@ function doPost(e) {
             const contentType = res.headers.get('content-type') || '';
             if (!contentType.includes('application/json')) {
               throw new Error(
-                'Endpoint AI (/api/ai/evaluate) belum terhubung. Jika menggunakan GitHub Pages, isi URL Server AI (Render) di menu Pengaturan.'
+                'Endpoint AI (/api/ai/evaluate) belum terhubung. Jika menggunakan GitHub Pages, isi URL Server AI (Vercel) di menu Pengaturan.'
               );
             }
             const data = await res.json();
@@ -2674,8 +2677,13 @@ function doPost(e) {
             state.aiEvaluation = data;
             state.lastEvalHash = hash;
           } catch (err) {
-            state.aiEvalError = err instanceof Error ? err.message : String(err);
+            if (err && err.name === 'AbortError') {
+              state.aiEvalError = 'Waktu tunggu AI habis (timeout 25 detik). Silakan tekan Perbarui Saran untuk mencoba lagi.';
+            } else {
+              state.aiEvalError = err instanceof Error ? err.message : String(err);
+            }
           } finally {
+            clearTimeout(evalTimer);
             state.aiEvalLoading = false;
             renderAiEvalPanel();
             refreshIcons();
@@ -2767,10 +2775,13 @@ function doPost(e) {
             .map((q) => `${q.symbol}: ${q.price} (${q.change})`)
             .join(', ');
 
+          const askAbort = new AbortController();
+          const askTimer = setTimeout(() => askAbort.abort(), 25000);
           try {
             const res = await fetch(getAiEndpoint('/api/ai/ask'), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
+              signal: askAbort.signal,
               body: JSON.stringify({
                 question,
                 context: {
@@ -2810,9 +2821,14 @@ function doPost(e) {
 
             state.aiChatMessages.push({ role: 'ai', text: data.answer || 'Tidak ada jawaban.' });
           } catch (err) {
-            errorEl.textContent = err instanceof Error ? err.message : String(err);
+            if (err && err.name === 'AbortError') {
+              errorEl.textContent = 'Permintaan AI melebihi batas waktu (25 detik). Silakan kirim ulang pertanyaan Anda.';
+            } else {
+              errorEl.textContent = err instanceof Error ? err.message : String(err);
+            }
             errorEl.classList.remove('hidden');
           } finally {
+            clearTimeout(askTimer);
             state.aiAskLoading = false;
             renderAiChat();
           }

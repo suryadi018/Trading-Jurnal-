@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-const MODEL_NAME = 'gemini-4-hydrogen';
+const MODEL_NAME = 'gemini-3.1-flash-lite';
+const FALLBACK_MODEL = 'gemini-4-hydrogen';
 
 type VercelRequest = IncomingMessage & {
   method?: string;
@@ -39,5 +40,6 @@ export default function handler(req: VercelRequest, res: VercelResponse) {
   res.status(200).json({
     ok: Boolean(process.env.GEMINI_API_KEY),
     model: MODEL_NAME,
+    fallbackModel: FALLBACK_MODEL,
   });
 }
